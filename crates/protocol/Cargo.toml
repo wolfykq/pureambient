@@ -1,0 +1,9 @@
+[package]
+name = "ambylight-protocol"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "no_std wire protocol for Ambylight host and ESP32 firmware"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
