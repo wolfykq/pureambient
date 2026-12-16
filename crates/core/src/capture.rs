@@ -29,7 +29,7 @@ pub struct MonitorInfo {
 /// assume RGBA8 without checking [`FrameView::format`].
 #[derive(Clone, Copy, Debug)]
 pub struct FrameView<'a> {
-    /// Pixel format tag: `"argb8"` (xcap/X11) or `"bgra8"` (portal).
+    /// Pixel format tag: `"rgba8"` (xcap), `"bgra8"` (portal) or `"rgbx8"`.
     pub format: &'static str,
     /// Frame width in pixels.
     pub width: u32,
@@ -45,7 +45,7 @@ impl FrameView<'_> {
     /// Bytes per pixel for the given format tag.
     pub fn bytes_per_pixel(format: &str) -> Option<usize> {
         match format {
-            "argb8" | "bgra8" | "rgbx8" => Some(4),
+            "rgba8" | "bgra8" | "rgbx8" => Some(4),
             "rgb8" => Some(3),
             _ => None,
         }
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn bytes_per_pixel_known_formats() {
-        assert_eq!(FrameView::bytes_per_pixel("argb8"), Some(4));
+        assert_eq!(FrameView::bytes_per_pixel("rgba8"), Some(4));
         assert_eq!(FrameView::bytes_per_pixel("bgra8"), Some(4));
         assert_eq!(FrameView::bytes_per_pixel("rgb8"), Some(3));
         assert_eq!(FrameView::bytes_per_pixel("unknown"), None);
