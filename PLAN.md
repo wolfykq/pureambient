@@ -186,10 +186,10 @@ little-endian, CRC-16/CCITT-FALSE, ресинхронизация по magic, pa
 
 ### Этап E. Режимы и состояние (`feat/modes`)
 
-- [ ] Реестр режимов `ambilight`/`static`/`off`; TLV-параметры.
-- [ ] State machine: CLI и `ButtonEvent` → одно состояние; персист конфига.
-- [ ] Рассылка `SetMode`/`SetBrightness`, обновление экрана.
-- [ ] Тесты переходов, идемпотентность кнопки, offline-поведение.
+- [x] Реестр режимов `ambilight`/`static`/`off`; TLV-параметры.
+- [x] State machine: CLI и `ButtonEvent` → одно состояние; персист конфига.
+- [x] Рассылка `SetMode`/`SetBrightness`, обновление экрана.
+- [x] Тесты переходов, идемпотентность кнопки, offline-поведение.
 
 ### Этап F. Конечная прошивка v2 (`feat/firmware-v2`)
 
