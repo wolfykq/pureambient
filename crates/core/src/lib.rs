@@ -6,12 +6,16 @@
 
 #![deny(missing_docs)]
 
+pub mod api;
+pub mod capture;
 // Config DTO fields mirror the TOML schema documented in docs/config.md.
 #[allow(missing_docs)]
 pub mod config;
 pub mod modes;
 pub mod paths;
 
+pub use api::{Request, Response, API_VERSION};
+pub use capture::{CaptureError, FrameView, MonitorInfo, ScreenSource};
 pub use config::{
     ButtonConfig, Config, DaemonConfig, DisplayConfig, Leds, Reverse, Side, StripConfig,
 };
