@@ -2,8 +2,10 @@
 //! (Windows). The daemon is the single source of truth for configuration and
 //! active modes (see `docs/config.md`, `AGENTS.md` §4).
 //!
-//! Stage B provides the API server and config state; capture, serial link and
-//! the full state machine arrive in stages D/E.
+//! Stage B provided the API server and config state; stage D added screen
+//! capture; stage E routes mode/brightness changes (API requests and
+//! `ButtonEvent`s) through [`ambylight_core::state::ModeEngine`]. The serial
+//! link to the firmware lands in stage F.
 
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,10 +13,13 @@ use std::time::Instant;
 
 pub mod capture;
 pub mod capture_wayland;
+pub mod link;
 
 use ambylight_core::api::{Request, Response, API_VERSION};
 use ambylight_core::capture::{CaptureError, ScreenSource};
+use ambylight_core::state::{ModeEngine, Outgoing, StateError};
 use ambylight_core::{config, modes, paths};
+use ambylight_protocol::ButtonEvent;
 use thiserror::Error;
 
 /// Daemon-level failures.
@@ -28,6 +33,8 @@ pub enum DaemonError {
     Json(#[from] serde_json::Error),
     #[error("capture error: {0}")]
     Capture(#[from] CaptureError),
+    #[error("state error: {0}")]
+    State(#[from] StateError),
     #[error("platform not supported: {0}")]
     Unsupported(String),
 }
@@ -38,6 +45,8 @@ pub struct Daemon {
     config_path: PathBuf,
     started_at: Instant,
     source: Box<dyn ScreenSource + Send>,
+    engine: ModeEngine,
+    link: Box<dyn link::Link>,
 }
 
 impl Daemon {
@@ -52,7 +61,15 @@ impl Daemon {
             config_path,
             started_at: Instant::now(),
             source,
+            engine: ModeEngine::new(),
+            link: Box::new(link::NullLink),
         }
+    }
+
+    /// Replace the firmware link (tests and the future serial backend).
+    pub fn with_link(mut self, link: Box<dyn link::Link>) -> Self {
+        self.link = link;
+        self
     }
 
     /// Load config from an explicit path or the platform default; a missing
@@ -204,66 +221,67 @@ impl Daemon {
     }
 
     fn set_mode(&mut self, strip: Option<u8>, mode: &str, params: &[(String, String)]) -> Response {
-        let Some(mode_def) = modes::mode_by_name(mode) else {
-            return Response::error(format!("unknown mode '{mode}'"));
-        };
-        if mode_def.name == "static" {
-            match params.iter().find(|(k, _)| k == "color") {
-                Some((_, color)) if is_hex_color(color) => {}
-                _ => return Response::error("mode 'static' requires a color parameter (#RRGGBB)"),
-            }
-        }
-        let mut applied = 0;
-        for (idx, strip_cfg) in self.config.strips.iter_mut().enumerate() {
-            let id = strip_cfg.id.unwrap_or(idx as u8);
-            if strip.is_some_and(|target| target != id) {
-                continue;
-            }
-            strip_cfg.mode = Some(mode_def.name.to_string());
-            if mode_def.name == "static" {
-                let color = params
-                    .iter()
-                    .find(|(k, _)| k == "color")
-                    .map(|(_, v)| v)
-                    .cloned()
-                    .unwrap_or_default();
-                strip_cfg.mode_params = Some(std::collections::BTreeMap::from([(
-                    "color".to_string(),
-                    color,
-                )]));
-            }
-            applied += 1;
-        }
-        if applied == 0 {
-            return Response::error("no strips matched");
-        }
-        match self.persist() {
-            Ok(()) => Response::ok(serde_json::json!({"applied": applied, "mode": mode})),
+        let color = params
+            .iter()
+            .find(|(key, _)| key == "color")
+            .map(|(_, value)| value.as_str());
+        self.apply(|engine, config| engine.set_mode(config, strip, mode, color))
+    }
+
+    fn set_brightness(&mut self, strip: Option<u8>, brightness: u8) -> Response {
+        self.apply(|engine, config| engine.set_brightness(config, strip, brightness))
+    }
+
+    /// Apply a button event from the firmware (see `docs/protocol-v2.md`).
+    ///
+    /// The serial link (stage F) calls this when a `ButtonEvent` arrives; the
+    /// daemon adopts the action the ESP already applied locally and persists
+    /// the resulting state. Works offline: without a link the state still
+    /// updates and persists.
+    pub fn apply_button(&mut self, event: &ButtonEvent) -> Result<usize, DaemonError> {
+        self.apply_state(|engine, config| engine.button(config, event))
+    }
+
+    /// Shared apply path: run the state machine, persist on success, send the
+    /// produced messages, roll the config back when persistence fails.
+    fn apply(
+        &mut self,
+        op: impl FnOnce(&mut ModeEngine, &mut config::Config) -> Result<Vec<Outgoing>, StateError>,
+    ) -> Response {
+        match self.apply_state(op) {
+            Ok(applied) => Response::ok(serde_json::json!({"applied": applied})),
             Err(err) => Response::error(err.to_string()),
         }
     }
 
-    fn set_brightness(&mut self, strip: Option<u8>, brightness: u8) -> Response {
-        if brightness > 100 {
-            return Response::error("brightness must be 0..=100");
-        }
-        let mut applied = 0;
-        for (idx, strip_cfg) in self.config.strips.iter_mut().enumerate() {
-            let id = strip_cfg.id.unwrap_or(idx as u8);
-            if strip.is_some_and(|target| target != id) {
-                continue;
+    fn apply_state(
+        &mut self,
+        op: impl FnOnce(&mut ModeEngine, &mut config::Config) -> Result<Vec<Outgoing>, StateError>,
+    ) -> Result<usize, DaemonError> {
+        let before = self.config.clone();
+        let outgoing = match op(&mut self.engine, &mut self.config) {
+            Ok(outgoing) => outgoing,
+            Err(err) => {
+                // Partial application: restore the pre-op config.
+                self.config = before;
+                return Err(err.into());
             }
-            strip_cfg.brightness = Some(brightness);
-            applied += 1;
+        };
+        if let Err(err) = self.persist() {
+            self.config = before;
+            return Err(err);
         }
-        if applied == 0 {
-            return Response::error("no strips matched");
-        }
-        match self.persist() {
-            Ok(()) => {
-                Response::ok(serde_json::json!({"applied": applied, "brightness": brightness}))
+        self.send_all(&outgoing);
+        Ok(outgoing.len())
+    }
+
+    /// Push produced messages through the link; failures are logged, the
+    /// state (and its persistence) already succeeded.
+    fn send_all(&mut self, outgoing: &[Outgoing]) {
+        for item in outgoing {
+            if let Err(err) = self.link.send(&item.message) {
+                eprintln!("ambylight daemon: link send failed: {err}");
             }
-            Err(err) => Response::error(err.to_string()),
         }
     }
 
@@ -272,12 +290,6 @@ impl Daemon {
         config::save(&self.config_path, &self.config)?;
         Ok(())
     }
-}
-
-/// `#RGB` or `#RRGGBB` check.
-fn is_hex_color(value: &str) -> bool {
-    let hex = value.strip_prefix('#').unwrap_or(value);
-    (hex.len() == 3 || hex.len() == 6) && hex.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 #[cfg(test)]
@@ -323,26 +335,177 @@ mod tests {
     }
 
     #[test]
-    fn set_mode_static_requires_color() {
+    fn set_mode_static_defaults_color_and_persists() {
         let dir = std::env::temp_dir().join("ambylight-test-mode");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut daemon = test_daemon(&dir);
+        // `static` without a color: the stored/default colour is used.
         let response = daemon.handle(Request::SetMode {
             strip: None,
             mode: "static".to_string(),
             params: vec![],
         });
-        assert!(!response.ok);
+        assert!(response.ok, "{:?}", response.error);
+        // Persisted to disk with the default colour.
+        let reloaded = Daemon::load(Some(&dir.join("config.toml"))).unwrap();
+        assert_eq!(reloaded.config.strips[0].mode.as_deref(), Some("static"));
+        assert_eq!(
+            reloaded.config.strips[0]
+                .mode_params
+                .as_ref()
+                .unwrap()
+                .get("color")
+                .unwrap(),
+            "#ffffff"
+        );
+        // Invalid colour is rejected and leaves the state untouched.
         let response = daemon.handle(Request::SetMode {
+            strip: None,
+            mode: "static".to_string(),
+            params: vec![("color".to_string(), "#gg0000".to_string())],
+        });
+        assert!(!response.ok);
+        assert_eq!(daemon.config.strips[0].mode.as_deref(), Some("static"));
+    }
+
+    #[test]
+    fn repeated_set_mode_is_noop() {
+        let dir = std::env::temp_dir().join("ambylight-test-noop");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut daemon = test_daemon(&dir);
+        // Default mode is already ambilight.
+        let response = daemon.handle(Request::SetMode {
+            strip: None,
+            mode: "ambilight".to_string(),
+            params: vec![],
+        });
+        assert!(response.ok);
+        assert_eq!(response.data.unwrap()["applied"], 0);
+        let response = daemon.handle(Request::SetMode {
+            strip: None,
+            mode: "off".to_string(),
+            params: vec![],
+        });
+        assert!(response.ok);
+        assert_eq!(response.data.unwrap()["applied"], 1);
+        // Same mode again: idempotent no-op.
+        let response = daemon.handle(Request::SetMode {
+            strip: None,
+            mode: "off".to_string(),
+            params: vec![],
+        });
+        assert!(response.ok);
+        assert_eq!(response.data.unwrap()["applied"], 0);
+    }
+
+    #[test]
+    fn cli_and_button_give_same_state() {
+        use ambylight_protocol::{action, ALL_STRIPS};
+        let dir_a = std::env::temp_dir().join("ambylight-test-equivalence-a");
+        let dir_b = std::env::temp_dir().join("ambylight-test-equivalence-b");
+        for dir in [&dir_a, &dir_b] {
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut daemon_a = test_daemon(&dir_a);
+        let mut daemon_b = test_daemon(&dir_b);
+        // Both daemons carry the same button configuration; only daemon_b
+        // triggers it via a button event.
+        let button = config::ButtonConfig {
+            gpio: 5,
+            action: "mode:static".to_string(),
+            debounce_ms: 30,
+            strip: None,
+        };
+        daemon_a.config.buttons.push(button.clone());
+        daemon_b.config.buttons.push(button);
+
+        let response = daemon_a.handle(Request::SetMode {
+            strip: None,
+            mode: "static".to_string(),
+            params: vec![],
+        });
+        assert!(response.ok, "{:?}", response.error);
+        // Offline (no link): the state still updates and persists.
+        daemon_b
+            .apply_button(&ButtonEvent {
+                button_id: 0,
+                action_id: action::MODE,
+                strip_id: ALL_STRIPS,
+            })
+            .unwrap();
+
+        assert_eq!(daemon_a.config, daemon_b.config);
+        let a = config::load(&dir_a.join("config.toml")).unwrap();
+        let b = config::load(&dir_b.join("config.toml")).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(b.strips[0].mode.as_deref(), Some("static"));
+    }
+
+    #[test]
+    fn mode_survives_restart() {
+        let dir = std::env::temp_dir().join("ambylight-test-restart");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut daemon = test_daemon(&dir);
+        daemon.handle(Request::SetMode {
             strip: None,
             mode: "static".to_string(),
             params: vec![("color".to_string(), "#ff8800".to_string())],
         });
-        assert!(response.ok, "{:?}", response.error);
-        // Persisted to disk.
+        // A fresh daemon (new process) reads the persisted state.
         let reloaded = Daemon::load(Some(&dir.join("config.toml"))).unwrap();
         assert_eq!(reloaded.config.strips[0].mode.as_deref(), Some("static"));
+        assert_eq!(
+            reloaded.config.strips[0]
+                .mode_params
+                .as_ref()
+                .unwrap()
+                .get("color")
+                .unwrap(),
+            "#ff8800"
+        );
+    }
+
+    struct RecordingLink(std::sync::Arc<std::sync::Mutex<Vec<ambylight_protocol::Message>>>);
+
+    impl link::Link for RecordingLink {
+        fn send(&mut self, message: &ambylight_protocol::Message) -> Result<(), link::LinkError> {
+            self.0.lock().unwrap().push(*message);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn link_receives_mode_and_brightness_messages() {
+        use ambylight_protocol::Message;
+        let dir = std::env::temp_dir().join("ambylight-test-link");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut daemon =
+            test_daemon(&dir).with_link(Box::new(RecordingLink(std::sync::Arc::clone(&sent))));
+        daemon.handle(Request::SetMode {
+            strip: None,
+            mode: "off".to_string(),
+            params: vec![],
+        });
+        daemon.handle(Request::SetBrightness {
+            strip: None,
+            brightness: 50,
+        });
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(matches!(sent[0], Message::SetMode(_)));
+        assert_eq!(
+            sent[1],
+            Message::SetBrightness {
+                strip_id: 0,
+                brightness: 50
+            }
+        );
     }
 
     #[test]
