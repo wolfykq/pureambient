@@ -13,6 +13,7 @@ pub mod capture;
 pub mod config;
 pub mod modes;
 pub mod paths;
+pub mod state;
 
 pub use api::{Request, Response, API_VERSION};
 pub use capture::{CaptureError, FrameView, MonitorInfo, ScreenSource};
@@ -21,3 +22,7 @@ pub use config::{
 };
 pub use modes::Mode;
 pub use paths::{config_path, socket_path};
+pub use state::{
+    format_hex_color, parse_hex_color, ModeEngine, Outgoing, StateError, BRIGHTNESS_STEP,
+    DEFAULT_STATIC_COLOR,
+};
