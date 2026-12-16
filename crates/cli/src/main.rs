@@ -288,21 +288,12 @@ fn status(json: bool) -> ExitCode {
             }
             Ok(data) => {
                 println!("API: v{}", data["api_version"]);
-                println!(
-                    "Версия демона: {}",
-                    data["version"].as_str().unwrap_or("?")
-                );
+                println!("Версия демона: {}", data["version"].as_str().unwrap_or("?"));
                 println!("Аптайм: {} с", data["uptime_secs"]);
-                println!(
-                    "Конфиг: {}",
-                    data["config_path"].as_str().unwrap_or("?")
-                );
+                println!("Конфиг: {}", data["config_path"].as_str().unwrap_or("?"));
                 println!("FPS: {}", data["fps"]);
                 println!("Лент: {}", data["strips"]);
-                println!(
-                    "Дисплей: {}",
-                    data["display"].as_str().unwrap_or("?")
-                );
+                println!("Дисплей: {}", data["display"].as_str().unwrap_or("?"));
                 ExitCode::SUCCESS
             }
             Err(code) => code,
