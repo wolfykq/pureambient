@@ -8,8 +8,13 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 ambylight-core = { path = "../core" }
+ambylight-protocol = { path = "../protocol" }
 serde_json = "1.0"
 thiserror = "2.0"
+# Screen capture backend (Linux X11/Wayland, macOS, Windows). Pulled in per
+# AGENTS.md deps table; the `image` crate it depends on is only used internally
+# by xcap, the daemon samples pixels itself.
+xcap = "0.10"
 
 [lints.rust]
 unsafe_code = "deny"

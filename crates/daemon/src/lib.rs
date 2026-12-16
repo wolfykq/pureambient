@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub mod capture;
+
 use ambylight_core::api::{Request, Response, API_VERSION};
 use ambylight_core::{config, modes, paths};
 use thiserror::Error;
