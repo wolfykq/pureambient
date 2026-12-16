@@ -2,9 +2,11 @@
 resolver = "2"
 members = [
     "crates/core",
+    "crates/daemon",
     "crates/protocol",
 ]
 default-members = [
     "crates/core",
+    "crates/daemon",
     "crates/protocol",
 ]

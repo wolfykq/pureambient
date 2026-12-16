@@ -1,0 +1,15 @@
+[package]
+name = "ambylight-daemon"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Ambylight daemon runtime: socket API server and state"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+ambylight-core = { path = "../core" }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[lints.rust]
+unsafe_code = "deny"
