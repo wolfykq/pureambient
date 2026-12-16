@@ -72,6 +72,24 @@ fn main() {
         u16::from(LEDS[0]) + u16::from(LEDS[1]) + u16::from(LEDS[2]) + u16::from(LEDS[3])
     );
 
+    // Warm up: the first capture creates the per-output shm buffer and makes
+    // the compositor build its capture pipeline for the output, which is tens
+    // of milliseconds and would skew every measurement below.
+    {
+        let view = match source.capture(&strip0_monitor) {
+            Ok(view) => view,
+            Err(err) => fatal(&format!("warmup capture {strip0_monitor}: {err}")),
+        };
+        if let Err(err) = samplers[0].sample(&view, &mut frames[0]) {
+            fatal(&format!("warmup sample strip 0: {err}"));
+        }
+        if shared {
+            if let Err(err) = samplers[1].sample(&view, &mut frames[1]) {
+                fatal(&format!("warmup sample strip 1: {err}"));
+            }
+        }
+    }
+
     let rss_start = read_vm_rss_kb();
     let (cpu_start, ticks_per_sec) = read_proc_times();
     let wall_start = Instant::now();
@@ -80,6 +98,7 @@ fn main() {
     let mut capture_sum = Duration::ZERO;
     let mut sample_sum = Duration::ZERO;
     let mut sample_max = Duration::ZERO;
+    let mut workload_sum = Duration::ZERO;
     let mut captures = 0u64;
     let mut last_frame = wall_start;
 
@@ -136,6 +155,7 @@ fn main() {
             sample_sum += sample;
             sample_max = sample_max.max(sample);
         }
+        workload_sum += capture0 + sample0 + capture1 + sample1;
     }
     let wall = wall_start.elapsed();
     let (cpu_end, _) = read_proc_times();
@@ -154,16 +174,22 @@ fn main() {
         fmt(sample_sum / (FRAMES * 2)),
         fmt(sample_max)
     );
-    let per_frame = wall / FRAMES;
+    let workload = workload_sum / FRAMES;
     println!(
-        "loop:    avg {} per frame ({:.1} fps; 30 fps budget {})",
-        fmt(per_frame),
-        FRAMES as f64 / wall.as_secs_f64(),
-        if per_frame < FRAME_BUDGET {
+        "workload: avg {} per frame (capture+sample; {} budget {})",
+        fmt(workload),
+        fmt(FRAME_BUDGET),
+        if workload < FRAME_BUDGET {
             "ok"
         } else {
             "OVER"
         }
+    );
+    let per_frame = wall / FRAMES;
+    println!(
+        "paced:   avg {} per frame ({:.1} fps; pacing sleep dominates the wall time)",
+        fmt(per_frame),
+        FRAMES as f64 / wall.as_secs_f64()
     );
     println!(
         "cpu:     {:.2} % of one core over {:.2} s wall",
