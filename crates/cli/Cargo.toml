@@ -1,0 +1,20 @@
+[package]
+name = "ambylight-cli"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Thin command-line client for the Ambylight daemon"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "ambylight"
+path = "src/main.rs"
+
+[dependencies]
+ambylight-core = { path = "../core" }
+ambylight-daemon = { path = "../daemon" }
+clap = { version = "4.6", features = ["derive"] }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_code = "deny"
