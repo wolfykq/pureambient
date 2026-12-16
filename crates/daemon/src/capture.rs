@@ -2,13 +2,43 @@
 //!
 //! [`XcapSource`] implements [`ScreenSource`] on top of `xcap` (X11 `GetImage`
 //! on Xorg, PipeWire portal on Wayland, CoreGraphics on macOS, GDI on
-//! Windows). [`ZoneSampler`] turns one captured monitor frame into per-side
-//! zone pixels for a protocol [`FrameZones`]: geometry is computed once, the
-//! sampling hot path allocates nothing. [`MockSource`] is a deterministic
-//! test-pattern source for headless tests.
+//! Windows). [`crate::capture_wayland::WlrScreencopySource`] is the direct
+//! Wayland fast path used preferentially by [`default_source`]. [`ZoneSampler`]
+//! turns one captured monitor frame into per-side zone pixels for a protocol
+//! [`FrameZones`]: geometry is computed once, the sampling hot path allocates
+//! nothing. [`MockSource`] is a deterministic test-pattern source for headless
+//! tests.
 
 use ambylight_core::capture::{CaptureError, FrameView, MonitorInfo, ScreenSource};
 use ambylight_protocol::FrameZones;
+
+/// Build the capture backend for this session.
+///
+/// Preference order: direct Wayland screencopy (~15 ms per 1080p frame) when
+/// the compositor implements `zwlr_screencopy_manager_v1`, otherwise
+/// [`XcapSource`] (portal/X11/macOS/Windows; the portal path is ~500 ms per
+/// frame). `AMBYLIGHT_CAPTURE=wayland` or `AMBYLIGHT_CAPTURE=xcap` forces one
+/// backend; any other value is an error.
+pub fn default_source() -> Result<Box<dyn ScreenSource + Send>, CaptureError> {
+    match std::env::var("AMBYLIGHT_CAPTURE").as_deref() {
+        Ok("wayland") => Ok(Box::new(
+            crate::capture_wayland::WlrScreencopySource::try_new()?,
+        )),
+        Ok("xcap") => Ok(Box::new(XcapSource::new())),
+        Ok(other) => Err(CaptureError::Unavailable(format!(
+            "unknown capture backend '{other}' (expected 'wayland' or 'xcap')"
+        ))),
+        _ => match crate::capture_wayland::WlrScreencopySource::try_new() {
+            Ok(source) => Ok(Box::new(source)),
+            Err(err) => {
+                eprintln!(
+                    "ambylight daemon: direct screencopy unavailable ({err}), falling back to xcap"
+                );
+                Ok(Box::new(XcapSource::new()))
+            }
+        },
+    }
+}
 
 /// Screen capture via [`xcap`].
 ///

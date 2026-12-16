@@ -13,8 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use ambylight_core::capture::ScreenSource;
-use ambylight_daemon::capture::{XcapSource, ZoneSampler};
+use ambylight_daemon::capture::{default_source, ZoneSampler};
 use ambylight_protocol::FrameZones;
 
 /// Frames to run through the capture+sample loop.
@@ -25,7 +24,10 @@ const LEDS: [u8; 4] = [16, 16, 16, 16];
 const FRAME_BUDGET: Duration = Duration::from_millis(1000 / 30);
 
 fn main() {
-    let mut source = XcapSource::new();
+    let mut source = default_source().unwrap_or_else(|err| {
+        eprintln!("capture backend unavailable: {err}");
+        std::process::exit(1);
+    });
     let monitors = match source.list_monitors() {
         Ok(monitors) => monitors,
         Err(err) => {

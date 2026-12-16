@@ -13,6 +13,7 @@ pub mod capture;
 pub mod capture_wayland;
 
 use ambylight_core::api::{Request, Response, API_VERSION};
+use ambylight_core::capture::{CaptureError, ScreenSource};
 use ambylight_core::{config, modes, paths};
 use thiserror::Error;
 
@@ -25,6 +26,8 @@ pub enum DaemonError {
     Io(#[from] std::io::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("capture error: {0}")]
+    Capture(#[from] CaptureError),
     #[error("platform not supported: {0}")]
     Unsupported(String),
 }
@@ -34,15 +37,21 @@ pub struct Daemon {
     config: config::Config,
     config_path: PathBuf,
     started_at: Instant,
+    source: Box<dyn ScreenSource + Send>,
 }
 
 impl Daemon {
-    /// Build from an already-validated config.
-    pub fn new(config: config::Config, config_path: PathBuf) -> Self {
+    /// Build from an already-validated config and a capture source.
+    pub fn new(
+        config: config::Config,
+        config_path: PathBuf,
+        source: Box<dyn ScreenSource + Send>,
+    ) -> Self {
         Self {
             config,
             config_path,
             started_at: Instant::now(),
+            source,
         }
     }
 
@@ -57,7 +66,8 @@ impl Daemon {
         let mut config = config;
         // Defaults for a missing/empty file: fill in the one default strip.
         config.validate()?;
-        Ok(Self::new(config, path))
+        let source = capture::default_source()?;
+        Ok(Self::new(config, path, source))
     }
 
     /// Path of the active config file.
@@ -137,9 +147,24 @@ impl Daemon {
                 "display": self.config.display.model,
                 "buttons": self.config.buttons.len(),
             })),
-            Request::Monitors => {
-                Response::error("screen capture backend not implemented yet (stage D)")
-            }
+            Request::Monitors => match self.source.list_monitors() {
+                Ok(monitors) => Response::ok(serde_json::Value::Array(
+                    monitors
+                        .iter()
+                        .map(|monitor| {
+                            serde_json::json!({
+                                "name": monitor.name,
+                                "width": monitor.width,
+                                "height": monitor.height,
+                                "x": monitor.x,
+                                "y": monitor.y,
+                                "primary": monitor.primary,
+                            })
+                        })
+                        .collect(),
+                )),
+                Err(err) => Response::error(err.to_string()),
+            },
             Request::Strips => match serde_json::to_value(&self.config.strips) {
                 Ok(value) => Response::ok(value),
                 Err(err) => Response::error(format!("serialization failed: {err}")),
@@ -261,7 +286,26 @@ mod tests {
 
     fn test_daemon(dir: &Path) -> Daemon {
         let path = dir.join("config.toml");
-        Daemon::load(Some(&path)).unwrap()
+        let mut config = config::Config::default();
+        // Mirror Daemon::load: defaults fill in one strip on validation.
+        config.validate().unwrap();
+        Daemon::new(config, path, Box::new(capture::MockSource::new()))
+    }
+
+    #[test]
+    fn monitors_lists_source_monitors() {
+        let dir = std::env::temp_dir().join("ambylight-test-monitors");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut daemon = test_daemon(&dir);
+        let response = daemon.handle(Request::Monitors);
+        assert!(response.ok, "{:?}", response.error);
+        let list = response.data.unwrap().as_array().cloned().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["name"], "MOCK-1");
+        assert_eq!(list[0]["width"], 640);
+        assert_eq!(list[0]["primary"], true);
+        assert_eq!(list[1]["name"], "MOCK-2");
     }
 
     #[test]
@@ -344,7 +388,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("api.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let mut daemon = Daemon::new(config::Config::default(), dir.join("config.toml"));
+        let mut daemon = Daemon::new(
+            config::Config::default(),
+            dir.join("config.toml"),
+            Box::new(capture::MockSource::new()),
+        );
         daemon.config.validate().unwrap();
 
         let handle = std::thread::spawn(move || {

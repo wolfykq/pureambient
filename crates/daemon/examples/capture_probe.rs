@@ -1,15 +1,14 @@
-//! Diagnostic: per-capture latency through the xcap backend.
+//! Diagnostic: per-capture latency of the default capture backend.
 //!
-//! Prints the wall time of each individual `capture_image` call so that a
-//! slow or hanging Wayland portal path is visible frame by frame.
+//! Prints the wall time of each individual `capture` call so that a slow path
+//! (e.g. the Wayland portal through xcap) is visible frame by frame.
 
 use std::time::Instant;
 
-use ambylight_core::capture::ScreenSource;
-use ambylight_daemon::capture::XcapSource;
+use ambylight_daemon::capture::default_source;
 
 fn main() {
-    let mut source = XcapSource::new();
+    let mut source = default_source().expect("capture backend unavailable");
     let monitors = source.list_monitors().expect("list_monitors failed");
     println!("monitors: {}", monitors.len());
     for monitor in &monitors {
