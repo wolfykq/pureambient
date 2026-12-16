@@ -234,7 +234,7 @@ proto_version: u8 | display_model: u8 | max_strips: u8
 chain `left,top,right,bottom`, без reverse, gamma 2.20, saturation 100), `seq = 1`:
 
 ```text
-41 4c 02 03 01 00 0d 00 00 04 20 12 20 00 03 00 01 02 00 dc 64 58 28
+41 4c 02 03 01 00 0e 00 00 04 20 12 20 00 03 00 01 02 00 dc 00 64 eb fe
 ```
 
 `SetMode` (лента 0 → `static`, color `#ff8800`), `seq = 2`:
@@ -264,5 +264,5 @@ chain `left,top,right,bottom`, без reverse, gamma 2.20, saturation 100), `seq
 `ButtonEvent` (кнопка 0, `next_mode`, все ленты), `seq = 0`:
 
 ```text
-41 4c 02 08 00 00 03 00 00 01 00 a9 d8
+41 4c 02 08 00 00 03 00 00 01 ff 59 c6
 ```
