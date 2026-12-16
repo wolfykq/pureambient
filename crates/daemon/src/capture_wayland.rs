@@ -222,6 +222,12 @@ fn enumerate(conn: &Connection) -> Result<Found, CaptureError> {
     let qh = queue.handle();
     let _registry = conn.display().get_registry(&qh, ());
     queue.roundtrip(&mut state).map_err(dispatch_failed)?;
+    // The registry handler binds wl_output instances while dispatching the
+    // first roundtrip; those bind requests are queued but not flushed until
+    // the next roundtrip, which is also when the compositor delivers the
+    // Name/Mode/Geometry events. A second roundtrip (the libwayshot pattern)
+    // guarantees the outputs are fully described before we read them.
+    queue.roundtrip(&mut state).map_err(dispatch_failed)?;
     Ok(Found {
         screencopy: state.screencopy,
         shm: state.shm,
@@ -366,7 +372,14 @@ delegate_noop!(CaptureState: ignore WlShmPool);
 delegate_noop!(CaptureState: ignore WlBuffer);
 
 /// Preferred shm buffer formats, in order of preference.
-const PREFERRED_FORMATS: [wl_shm::Format; 2] = [wl_shm::Format::Xrgb8888, wl_shm::Format::Abgr8888];
+///
+/// Hyprland only advertises `Argb8888` for `wl_shm` screencopy (unlike
+/// wlroots, which exposes `Xrgb8888`), so ARGB must stay in the list.
+const PREFERRED_FORMATS: [wl_shm::Format; 3] = [
+    wl_shm::Format::Xrgb8888,
+    wl_shm::Format::Argb8888,
+    wl_shm::Format::Abgr8888,
+];
 
 fn pick_format(formats: &[FormatInfo]) -> Option<&FormatInfo> {
     PREFERRED_FORMATS.iter().find_map(|wanted| {
@@ -380,6 +393,7 @@ fn pick_format(formats: &[FormatInfo]) -> Option<&FormatInfo> {
 fn format_tag(format: wl_shm::Format) -> Option<&'static str> {
     match format {
         wl_shm::Format::Xrgb8888 => Some("rgba8"),
+        wl_shm::Format::Argb8888 => Some("argb8"),
         wl_shm::Format::Abgr8888 => Some("bgra8"),
         _ => None,
     }

@@ -321,6 +321,7 @@ fn channel_offsets(format: &str) -> Option<(usize, usize, usize)> {
     match format {
         "rgba8" | "rgbx8" | "rgb8" => Some((0, 1, 2)),
         "bgra8" => Some((2, 1, 0)),
+        "argb8" => Some((1, 2, 3)),
         _ => None,
     }
 }
@@ -511,6 +512,28 @@ mod tests {
         }
         let frame = FrameView {
             format: "bgra8",
+            width: 16,
+            height: 16,
+            stride: 64,
+            data: &data,
+        };
+        sampler.sample(&frame, &mut out).unwrap();
+        assert_eq!(out.pixels[0], ambylight_protocol::Rgb8::new(50, 100, 200));
+    }
+
+    #[test]
+    fn sampler_argb_channels_at_offset_one() {
+        let sampler = ZoneSampler::new(16, 16, [1, 0, 0, 0]);
+        let mut out = FrameZones::with_counts(0, [1, 0, 0, 0]).unwrap();
+        let mut data = vec![0u8; 16 * 16 * 4];
+        for pixel in data.chunks_mut(4) {
+            pixel[0] = 255; // alpha, must be ignored
+            pixel[1] = 50; // red in ARGB
+            pixel[2] = 100;
+            pixel[3] = 200; // blue in ARGB
+        }
+        let frame = FrameView {
+            format: "argb8",
             width: 16,
             height: 16,
             stride: 64,
