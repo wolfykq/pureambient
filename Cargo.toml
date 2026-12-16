@@ -1,8 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/core",
     "crates/protocol",
 ]
 default-members = [
+    "crates/core",
     "crates/protocol",
 ]

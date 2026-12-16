@@ -1,0 +1,19 @@
+//! Core business logic for Ambylight: config model, validation, mode registry,
+//! capture abstractions and daemon API types.
+//!
+//! This crate must stay free of CLI/terminal concerns so that `cli`, `daemon`
+//! and future `tui`/`gui` can share it.
+
+#![deny(missing_docs)]
+
+// Config DTO fields mirror the TOML schema documented in docs/config.md.
+#[allow(missing_docs)]
+pub mod config;
+pub mod modes;
+pub mod paths;
+
+pub use config::{
+    ButtonConfig, Config, DaemonConfig, DisplayConfig, Leds, Reverse, Side, StripConfig,
+};
+pub use modes::Mode;
+pub use paths::config_path;

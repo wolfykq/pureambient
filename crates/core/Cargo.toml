@@ -1,0 +1,16 @@
+[package]
+name = "ambylight-core"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Config, validation, modes and capture abstractions for Ambylight"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+toml = "1.2"
+thiserror = "2.0"
+directories = "6.0"
+
+[lints.rust]
+unsafe_code = "forbid"
