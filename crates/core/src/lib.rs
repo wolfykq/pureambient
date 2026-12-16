@@ -20,4 +20,4 @@ pub use config::{
     ButtonConfig, Config, DaemonConfig, DisplayConfig, Leds, Reverse, Side, StripConfig,
 };
 pub use modes::Mode;
-pub use paths::config_path;
+pub use paths::{config_path, socket_path};

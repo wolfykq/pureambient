@@ -70,6 +70,16 @@ impl Leds {
         }
     }
 
+    /// Set the count for one side.
+    pub fn set(&mut self, side: Side, value: u8) {
+        match side {
+            Side::Top => self.top = value,
+            Side::Right => self.right = value,
+            Side::Bottom => self.bottom = value,
+            Side::Left => self.left = value,
+        }
+    }
+
     /// Total LED count across all sides.
     pub const fn total(&self) -> u16 {
         self.top as u16 + self.right as u16 + self.bottom as u16 + self.left as u16
@@ -112,6 +122,16 @@ impl Reverse {
             Side::Right => self.right,
             Side::Bottom => self.bottom,
             Side::Left => self.left,
+        }
+    }
+
+    /// Set the direction flag for one side.
+    pub fn set(&mut self, side: Side, value: bool) {
+        match side {
+            Side::Top => self.top = value,
+            Side::Right => self.right = value,
+            Side::Bottom => self.bottom = value,
+            Side::Left => self.left = value,
         }
     }
 

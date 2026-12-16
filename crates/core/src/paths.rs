@@ -27,6 +27,22 @@ pub fn config_path() -> PathBuf {
     }
 }
 
+/// Daemon API socket path: `$XDG_RUNTIME_DIR/ambylight/api.sock` on Linux,
+/// a named pipe `\\.\pipe\ambylight` on Windows.
+pub fn socket_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(r"\\.\pipe\ambylight")
+    }
+    #[cfg(not(windows))]
+    {
+        let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        runtime_dir.join("ambylight").join("api.sock")
+    }
+}
+
 /// Fallback config file location (`%APPDATA%\ambylight` on Windows, XDG
 /// otherwise — same as the primary path there).
 pub fn config_path_fallback() -> PathBuf {
