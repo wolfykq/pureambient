@@ -44,8 +44,12 @@ version = "0.2.0"
 dependencies = [
  "ambylight-core",
  "ambylight-protocol",
+ "libc",
+ "memmap2",
  "serde_json",
  "thiserror",
+ "wayland-client",
+ "wayland-protocols-wlr",
  "xcap",
 ]
 

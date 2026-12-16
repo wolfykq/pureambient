@@ -15,6 +15,14 @@ thiserror = "2.0"
 # AGENTS.md deps table; the `image` crate it depends on is only used internally
 # by xcap, the daemon samples pixels itself.
 xcap = "0.10"
+# Direct Wayland capture via zwlr_screencopy_manager_v1 (fast path for
+# Hyprland/wlroots; xcap's portal path is ~30x slower). wayland-client and
+# wayland-protocols-wlr are already in the dependency graph through xcap's
+# vendored libwayshot; memmap2 maps the wl_shm pages, libc provides memfd_create.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+memmap2 = "0.9"
+libc = "0.2"
 
 [lints.rust]
 unsafe_code = "deny"

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub mod capture;
+pub mod capture_wayland;
 
 use ambylight_core::api::{Request, Response, API_VERSION};
 use ambylight_core::{config, modes, paths};
