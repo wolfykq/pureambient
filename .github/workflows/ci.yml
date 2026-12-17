@@ -18,6 +18,19 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # System libs for the xcap/serialport build chain: wayland-sys, drm-sys,
+      # gbm-sys, pipewire-sys/libspa-sys probe via pkg-config and link at the
+      # end; libudev-sys needs libudev for serialport.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libudev-dev \
+            libwayland-dev \
+            libdrm-dev \
+            libgbm-dev \
+            libpipewire-0.3-dev \
+            libspa-0.2-dev
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -46,6 +59,11 @@ jobs:
       # stuck at v0.3.2 and may not match what embuild 0.33 expects.
       - name: Install ldproxy
         run: cargo install ldproxy --version 0.3.5 --locked
+      # bindgen needs libclang; the runner image does not ship it.
+      - name: Install libclang for bindgen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
       - name: Locate libclang for bindgen
         run: |
           dir=$(dirname "$(ls /usr/lib/llvm-*/lib/libclang.so.* 2>/dev/null | head -1)")
