@@ -8,6 +8,10 @@
 #[allow(dead_code)]
 mod strip;
 
+// Staged module: wired into the control loop by the app commit below.
+#[allow(dead_code)]
+mod display;
+
 fn main() {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
