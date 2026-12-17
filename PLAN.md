@@ -207,10 +207,10 @@ little-endian, CRC-16/CCITT-FALSE, ресинхронизация по magic, pa
 
 ### Этап G. Интеграция (`feat/integration-v2`)
 
-- [ ] Автозапуск: systemd user unit (Linux), документация для Windows; udev-правила.
-- [ ] Переподключение ESP/монитора, горячий reload, `status`.
-- [ ] README, `docs/hardware.md`, финальные замеры, CHANGELOG, тег `v0.2.0`.
-- [ ] `RESULT.md` заменён на новый handover.
+- [x] Автозапуск: systemd user unit (Linux), документация для Windows; udev-правила.
+- [x] Переподключение ESP/монитора, горячий reload, `status`.
+- [x] README, `docs/hardware.md`, финальные замеры, CHANGELOG, тег `v0.2.0`.
+- [x] `RESULT.md` заменён на новый handover.
 
 ## 7. Тестирование и приёмка
 
