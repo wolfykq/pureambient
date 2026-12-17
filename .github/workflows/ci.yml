@@ -12,7 +12,8 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # v7: checkout v4 inits a sha1 repo and cannot fetch this sha256 repo.
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -28,7 +29,8 @@ jobs:
     name: Firmware (ESP32-C6)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # v7: checkout v4 inits a sha1 repo and cannot fetch this sha256 repo.
+      - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@v1
         with:
