@@ -19,8 +19,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       # System libs for the xcap/serialport build chain: wayland-sys, drm-sys,
-      # gbm-sys, pipewire-sys/libspa-sys probe via pkg-config and link at the
-      # end; libudev-sys needs libudev for serialport.
+      # gbm-sys, khronos-egl probe via pkg-config; pipewire-sys/libspa-sys run
+      # bindgen (needs libclang); libudev-sys needs libudev for serialport.
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -29,8 +29,10 @@ jobs:
             libwayland-dev \
             libdrm-dev \
             libgbm-dev \
+            libegl-dev \
             libpipewire-0.3-dev \
-            libspa-0.2-dev
+            libspa-0.2-dev \
+            libclang-dev
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -64,10 +66,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libclang-dev
+      # bindgen needs libclang; the runner image does not ship it. Locate the
+      # library robustly (layout varies between Ubuntu releases); do not set
+      # LIBCLANG_PATH to a directory-less value, clang-sys panics on it.
       - name: Locate libclang for bindgen
         run: |
-          dir=$(dirname "$(ls /usr/lib/llvm-*/lib/libclang.so.* 2>/dev/null | head -1)")
-          echo "LIBCLANG_PATH=${dir:-/usr/lib}" >> "$GITHUB_ENV"
+          dir=$(find /usr/lib -name 'libclang*.so*' 2>/dev/null | head -1 | xargs -r dirname)
+          if [ -n "$dir" ]; then
+            echo "LIBCLANG_PATH=$dir" >> "$GITHUB_ENV"
+          fi
       - name: Build firmware
         working-directory: crates/firmware
         run: cargo build --release --target riscv32imac-esp-espidf
