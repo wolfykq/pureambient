@@ -53,6 +53,7 @@ CRC считается по байтам от `magic` до конца `payload` 
 | 9 | `SetDisplay` | хост → ESP | конфигурация экрана |
 | 10 | `Hello` | ESP → хост | возможности прошивки |
 | 11 | `HelloAck` | хост → ESP | подтверждение возможностей |
+| 12 | `SetButtons` | хост → ESP | конфигурация кнопок |
 
 `strip_id`: `0..=254` — номер ленты; `0xFF` — «все ленты» (только там, где
 указано: `GetStatus`, `SetMode`).
@@ -161,6 +162,8 @@ button_id: u8 | action_id: u8 | strip_id: u8
   хост из конфига кнопки), `0x04 brightness_up`, `0x05 brightness_down`,
   `0x06 toggle`, `0x07 off`.
 - `strip_id` — целевая лента из конфига кнопки (`0xFF` — все).
+- Конфигурация кнопок приходит от хоста через `SetButtons` (type 12) после
+  `HelloAck`; хост отправляет её повторно при изменении конфига.
 - Единственное сообщение ESP → хост в обычной работе; хост не строит на нём
   циклических зависимостей (ESP уже применил действие локально, хост лишь
   принимает новое состояние и рассылает остальным лентам/экрану).
@@ -198,7 +201,24 @@ proto_version: u8 | display_model: u8 | max_strips: u8
 ```
 
 Выбранные лимиты: экран (или `0xFF` — нет экрана) и число используемых лент.
-После `HelloAck` хост шлёт полный `SetStripConfig` на каждую ленту.
+После `HelloAck` хост шлёт полный `SetStripConfig` на каждую ленту и
+`SetButtons` с конфигурацией кнопок.
+
+### `SetButtons` (type = 12, хост → ESP)
+
+```text
+count: u8 | entries: [count] { gpio: u8 | action_id: u8 | strip_id: u8 | debounce_ms: u16 LE }
+```
+
+- `count <= 8`; запись — 5 байт, payload = `1 + 5*count`.
+- `gpio` — пин кнопки (input с pull-up, активный низкий).
+- `action_id` — из реестра `ButtonEvent` (`0x01..=0x07`); неизвестный id →
+  `Nack(INVALID_PAYLOAD)`.
+- `strip_id` — целевая лента (`0xFF` — все).
+- `debounce_ms` — окно дребезга (рекомендуется `20..=50`).
+- Отправляется после `HelloAck` и при каждом изменении конфигурации кнопок на
+  хосте. ESP применяет поддерживаемые действия локально и сообщает о них
+  `ButtonEvent`.
 
 ## Ресинхронизация потока
 
@@ -265,4 +285,11 @@ chain `left,top,right,bottom`, без reverse, gamma 2.20, saturation 100), `seq
 
 ```text
 41 4c 02 08 00 00 03 00 00 01 ff 59 c6
+```
+
+`SetButtons` (2 кнопки: gpio 14 → `next_mode` на все ленты, debounce 30 мс;
+gpio 8 → `brightness_up` на ленту 0, debounce 20 мс), `seq = 0`:
+
+```text
+41 4c 02 0c 00 00 0b 00 02 0e 01 ff 1e 00 08 04 00 14 00 82 c6
 ```

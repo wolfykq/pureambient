@@ -47,6 +47,9 @@ pub const MAX_TOTAL_ZONES: usize = 192;
 /// Maximum number of LED strips the firmware supports (ESP32-C6 RMT limit).
 pub const MAX_STRIPS: usize = 2;
 
+/// Maximum number of buttons the firmware accepts in one `SetButtons` payload.
+pub const MAX_BUTTONS: usize = 8;
+
 /// `strip_id` value meaning "all strips"; only valid for `GetStatus`/`SetMode`.
 pub const ALL_STRIPS: u8 = 0xFF;
 
@@ -69,6 +72,7 @@ pub mod kind {
     pub const SET_DISPLAY: u8 = 9;
     pub const HELLO: u8 = 10;
     pub const HELLO_ACK: u8 = 11;
+    pub const SET_BUTTONS: u8 = 12;
 }
 
 /// Mode registry ids (`SetMode.mode_id`).
@@ -521,6 +525,49 @@ pub struct SetMode {
     pub params: TlvList,
 }
 
+/// One button slot in a `SetButtons` payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonSpec {
+    /// GPIO the button is wired to (input with pull-up, active low).
+    pub gpio: u8,
+    /// One of the [`action`] ids.
+    pub action_id: u8,
+    /// Target strip; `ALL_STRIPS` means all strips.
+    pub strip_id: u8,
+    /// Debounce window in milliseconds (20..=50 on the host).
+    pub debounce_ms: u16,
+}
+
+/// Button configuration pushed from the host to the firmware.
+///
+/// Sent after `HelloAck` and whenever the host button configuration changes,
+/// so the firmware can debounce presses and apply supported actions locally
+/// before reporting the resulting [`ButtonEvent`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetButtons {
+    /// Number of valid entries in [`Self::buttons`].
+    pub count: u8,
+    pub buttons: [ButtonSpec; MAX_BUTTONS],
+}
+
+impl SetButtons {
+    /// Wire size of one button entry: gpio, action, strip, debounce (u16 LE).
+    pub const ENTRY_LEN: usize = 5;
+
+    /// Borrow the configured entries.
+    ///
+    /// `count` above [`MAX_BUTTONS`] is clamped; producers must validate
+    /// (decoding does), this only keeps the accessor panic-free.
+    pub fn entries(&self) -> &[ButtonSpec] {
+        let count = if self.count > MAX_BUTTONS as u8 {
+            MAX_BUTTONS as u8
+        } else {
+            self.count
+        };
+        &self.buttons[..count as usize]
+    }
+}
+
 /// Button press reported by the firmware.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ButtonEvent {
@@ -595,6 +642,8 @@ pub enum Message {
     SetDisplay(SetDisplay),
     Hello(Hello),
     HelloAck(HelloAck),
+    /// Button configuration for the firmware (`kind::SET_BUTTONS`).
+    SetButtons(SetButtons),
 }
 
 impl Message {
@@ -612,6 +661,7 @@ impl Message {
             Self::SetDisplay(_) => kind::SET_DISPLAY,
             Self::Hello(_) => kind::HELLO,
             Self::HelloAck(_) => kind::HELLO_ACK,
+            Self::SetButtons(_) => kind::SET_BUTTONS,
         }
     }
 }
@@ -721,6 +771,24 @@ fn validate_status(record: &StripStatus) -> Result<(), ProtocolError> {
     Ok(())
 }
 
+/// Validate a `SetButtons` payload: entry count and per-entry action ids.
+fn validate_set_buttons(set: &SetButtons) -> Result<(), ProtocolError> {
+    if set.count as usize > MAX_BUTTONS {
+        return Err(ProtocolError::InvalidPayload);
+    }
+    for spec in set.entries() {
+        if !action_is_registered(spec.action_id) {
+            return Err(ProtocolError::InvalidPayload);
+        }
+    }
+    Ok(())
+}
+
+/// Whether `id` is one of the registered button action ids.
+fn action_is_registered(id: u8) -> bool {
+    (action::NEXT_MODE..=action::OFF).contains(&id)
+}
+
 /// Wire payload size of a message, including validation.
 fn payload_len(msg: &Message) -> Result<usize, ProtocolError> {
     match msg {
@@ -783,6 +851,10 @@ fn payload_len(msg: &Message) -> Result<usize, ProtocolError> {
             Ok(9 + hello.display_model_count as usize)
         }
         Message::HelloAck(_) => Ok(3),
+        Message::SetButtons(set) => {
+            validate_set_buttons(set)?;
+            Ok(1 + SetButtons::ENTRY_LEN * set.count as usize)
+        }
     }
 }
 
@@ -930,6 +1002,23 @@ fn encode_payload(msg: &Message, out: &mut [u8]) -> Result<usize, ProtocolError>
             out[1] = ack.display_model;
             out[2] = ack.max_strips;
             Ok(3)
+        }
+        Message::SetButtons(set) => {
+            validate_set_buttons(set)?;
+            let len = 1 + SetButtons::ENTRY_LEN * set.count as usize;
+            if out.len() < len {
+                return Err(ProtocolError::BufferTooSmall);
+            }
+            out[0] = set.count;
+            let mut pos = 1;
+            for spec in set.entries() {
+                out[pos] = spec.gpio;
+                out[pos + 1] = spec.action_id;
+                out[pos + 2] = spec.strip_id;
+                out[pos + 3..pos + 5].copy_from_slice(&spec.debounce_ms.to_le_bytes());
+                pos += SetButtons::ENTRY_LEN;
+            }
+            Ok(len)
         }
     }
 }
@@ -1160,6 +1249,37 @@ fn decode_payload(kind_id: u8, payload: &[u8]) -> Result<Message, ProtocolError>
                 display_model: payload[1],
                 max_strips: payload[2],
             }))
+        }
+        kind::SET_BUTTONS => {
+            if payload.is_empty() {
+                return Err(ProtocolError::InvalidPayload);
+            }
+            let count = payload[0];
+            if count as usize > MAX_BUTTONS {
+                return Err(ProtocolError::InvalidPayload);
+            }
+            let expected = 1 + SetButtons::ENTRY_LEN * count as usize;
+            if payload.len() != expected {
+                return Err(ProtocolError::InvalidPayload);
+            }
+            let mut buttons = [ButtonSpec {
+                gpio: 0,
+                action_id: action::NEXT_MODE,
+                strip_id: ALL_STRIPS,
+                debounce_ms: 30,
+            }; MAX_BUTTONS];
+            for (i, spec) in buttons[..count as usize].iter_mut().enumerate() {
+                let base = 1 + i * SetButtons::ENTRY_LEN;
+                *spec = ButtonSpec {
+                    gpio: payload[base],
+                    action_id: payload[base + 1],
+                    strip_id: payload[base + 2],
+                    debounce_ms: u16::from_le_bytes([payload[base + 3], payload[base + 4]]),
+                };
+            }
+            let set = SetButtons { count, buttons };
+            validate_set_buttons(&set)?;
+            Ok(Message::SetButtons(set))
         }
         other => Err(ProtocolError::InvalidType(other)),
     }
@@ -1494,6 +1614,61 @@ mod tests {
                 display_model: 0xFF,
                 max_strips: 1,
             }),
+            Message::SetButtons(SetButtons {
+                // Trailing slots beyond `count` stay at the decode default so
+                // round-trip equality holds.
+                count: 2,
+                buttons: [
+                    ButtonSpec {
+                        gpio: 14,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 8,
+                        action_id: action::BRIGHTNESS_UP,
+                        strip_id: 0,
+                        debounce_ms: 20,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                ],
+            }),
         ];
         for (index, msg) in cases.iter().enumerate() {
             let seq = 0x1234 + index as u16;
@@ -1600,6 +1775,66 @@ mod tests {
             }),
             0,
             "41 4C 02 08 00 00 03 00 00 01 FF 59 C6",
+        );
+
+        // SetButtons: two buttons (gpio 14 next_mode all, gpio 8 brightness_up
+        // strip 0). Trailing slots stay at the decode default.
+        assert_doc(
+            &Message::SetButtons(SetButtons {
+                count: 2,
+                buttons: [
+                    ButtonSpec {
+                        gpio: 14,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 8,
+                        action_id: action::BRIGHTNESS_UP,
+                        strip_id: 0,
+                        debounce_ms: 20,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                    ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    },
+                ],
+            }),
+            0,
+            "41 4C 02 0C 00 00 0B 00 02 0E 01 FF 1E 00 08 04 00 14 00 82 C6",
         );
     }
 
@@ -1980,6 +2215,37 @@ mod tests {
         assert_eq!(check(&buf, n), Err(ProtocolError::InvalidPayload));
         let n = build(kind::HELLO_ACK, &[2, 0xFF], &mut buf);
         assert_eq!(check(&buf, n), Err(ProtocolError::InvalidPayload));
+
+        // SetButtons: empty payload, count above MAX_BUTTONS, length
+        // mismatch, unregistered action id.
+        let n = build(kind::SET_BUTTONS, &[], &mut buf);
+        assert_eq!(check(&buf, n), Err(ProtocolError::InvalidPayload));
+        let n = build(kind::SET_BUTTONS, &[9], &mut buf);
+        assert_eq!(check(&buf, n), Err(ProtocolError::InvalidPayload));
+        let n = build(kind::SET_BUTTONS, &[1, 14, 0x01, 0xFF], &mut buf);
+        assert_eq!(check(&buf, n), Err(ProtocolError::InvalidPayload));
+        let n = build(
+            kind::SET_BUTTONS,
+            &[1, 14, 0x50, 0xFF, 0x1E, 0x00],
+            &mut buf,
+        );
+        assert_eq!(check(&buf, n), Err(ProtocolError::InvalidPayload));
+        let n = build(kind::SET_BUTTONS, &[0], &mut buf);
+        assert_eq!(
+            check(&buf, n),
+            Ok((
+                0,
+                Message::SetButtons(SetButtons {
+                    count: 0,
+                    buttons: [ButtonSpec {
+                        gpio: 0,
+                        action_id: action::NEXT_MODE,
+                        strip_id: ALL_STRIPS,
+                        debounce_ms: 30,
+                    }; MAX_BUTTONS]
+                })
+            ))
+        );
 
         // Unknown type.
         let n = build(99, &[], &mut buf);
