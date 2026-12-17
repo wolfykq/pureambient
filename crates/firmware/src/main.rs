@@ -4,6 +4,10 @@
 //! The real control loop (USB protocol v2, strips, display, buttons, NVS)
 //! lands module by module in the following commits.
 
+// Staged module: wired into the control loop by the app commit below.
+#[allow(dead_code)]
+mod strip;
+
 fn main() {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
