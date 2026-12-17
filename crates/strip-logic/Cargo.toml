@@ -1,0 +1,10 @@
+[package]
+name = "ambylight-strip-logic"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Pure LED strip logic (mapping, pipeline, debouncing) shared by firmware and host tests"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+ambylight-protocol = { path = "../protocol" }

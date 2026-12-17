@@ -59,6 +59,13 @@ name = "ambylight-protocol"
 version = "0.2.0"
 
 [[package]]
+name = "ambylight-strip-logic"
+version = "0.2.0"
+dependencies = [
+ "ambylight-protocol",
+]
+
+[[package]]
 name = "annotate-snippets"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
