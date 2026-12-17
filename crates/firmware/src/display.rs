@@ -69,21 +69,36 @@ pub const WHITE: u16 = rgb565(255, 255, 255);
 
 // ---- driver -------------------------------------------------------------------
 
+/// Panel geometry: logical size plus the CGRAM column offset.
+pub struct Geometry {
+    pub width: u16,
+    pub height: u16,
+    pub colstart: u16,
+}
+
+impl Default for Geometry {
+    fn default() -> Self {
+        Self {
+            width: DEFAULT_WIDTH,
+            height: DEFAULT_HEIGHT,
+            colstart: DEFAULT_COLSTART,
+        }
+    }
+}
+
 /// ST7789 display driver.
 ///
 /// Owns the SPI device (single-device mode, no hardware CS) and the
 /// CS/DC/RST/BL pin drivers. The SPI bus is configured by the caller
-/// (40 MHz, MODE 0). `width`/`height` are the usable panel size; `colstart`
-/// is the CGRAM column offset of that panel variant.
+/// (40 MHz, MODE 0). `Geometry` carries the usable panel size and the
+/// CGRAM column offset of that panel variant.
 pub struct St7789<'d> {
     device: SpiSingleDeviceDriver<'d>,
     cs: PinDriver<'d, Output>,
     dc: PinDriver<'d, Output>,
     rst: PinDriver<'d, Output>,
     bl: PinDriver<'d, Output>,
-    width: u16,
-    height: u16,
-    colstart: u16,
+    geometry: Geometry,
 }
 
 impl<'d> St7789<'d> {
@@ -93,9 +108,7 @@ impl<'d> St7789<'d> {
         dc: PinDriver<'d, Output>,
         rst: PinDriver<'d, Output>,
         bl: PinDriver<'d, Output>,
-        width: u16,
-        height: u16,
-        colstart: u16,
+        geometry: Geometry,
     ) -> Self {
         Self {
             device,
@@ -103,18 +116,23 @@ impl<'d> St7789<'d> {
             dc,
             rst,
             bl,
-            width,
-            height,
-            colstart,
+            geometry,
         }
     }
 
     pub fn width(&self) -> u16 {
-        self.width
+        self.geometry.width
     }
 
     pub fn height(&self) -> u16 {
-        self.height
+        self.geometry.height
+    }
+
+    /// Change the panel geometry (used by `SetDisplay` for panels that differ
+    /// from the shipped default). The next `fill_rect` picks it up; the caller
+    /// must redraw after changing it.
+    pub fn set_geometry(&mut self, geometry: Geometry) {
+        self.geometry = geometry;
     }
 
     /// Send a command byte (DC low). CS is managed by the caller.
@@ -191,7 +209,7 @@ impl<'d> St7789<'d> {
 
         // Full-panel address window; RAMWR stays armed for the pixel writes.
         self.cs.set_low()?;
-        self.set_window(0, 0, self.width, self.height)?;
+        self.set_window(0, 0, self.width(), self.height())?;
         self.cs.set_high()?;
 
         Ok(())
@@ -212,7 +230,7 @@ impl<'d> St7789<'d> {
         if w == 0 || h == 0 {
             return Ok(());
         }
-        let cx0 = x + self.colstart;
+        let cx0 = x + self.geometry.colstart;
         let cx1 = cx0 + w - 1;
         let ry0 = y; // rowstart is 0 for this panel family
         let ry1 = ry0 + h - 1;
@@ -231,19 +249,6 @@ impl<'d> St7789<'d> {
             (ry1 & 0xFF) as u8,
         ])?;
         self.cmd(CMD_RAMWR)
-    }
-
-    /// Write one RGB565 pixel at (x, y). Out-of-bounds pixels are ignored.
-    pub fn draw_pixel(&mut self, x: u16, y: u16, color: u16) -> Result<(), EspError> {
-        if x >= self.width || y >= self.height {
-            return Ok(());
-        }
-        self.cs.set_low()?;
-        self.set_window(x, y, 1, 1)?;
-        let hi = (color >> 8) as u8;
-        let lo = (color & 0xFF) as u8;
-        self.dat(&[hi, lo])?;
-        self.cs.set_high()
     }
 
     /// Fill a rectangular area with a colour. No allocation: pixels are

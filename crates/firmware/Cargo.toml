@@ -19,11 +19,18 @@ ambylight-strip-logic = { path = "../strip-logic" }
 # enumset 1.1.8 and does not re-export it.
 enumset = "1.1"
 esp-idf-svc = { version = "0.54", features = ["critical-section", "embassy-time-driver", "embassy-sync"] }
-# embassy-time provides the monotonic clock for debouncing and the frame
-# watchdog. `generic-queue-8` switches embassy-time-queue-utils to a
-# self-contained queue (no embassy-executor linker symbols needed).
+# Required for the esp-idf-svc `embassy-time-driver` feature to link: the
+# queue implementation (`__embassy_time_queue_item_from_waker`) lives here.
+# `generic-queue-8` switches embassy-time-queue-utils to a self-contained
+# queue (no embassy-executor linker symbols needed).
 embassy-time = { version = "0.5", features = ["generic-queue-8"] }
 log = "0.4"
 
 [build-dependencies]
 embuild = "0.33.7"
+
+# `embassy-time` is never named in source code but is required at link time
+# (see the dependency comment above), so cargo's unused-dependency lint would
+# flag it forever.
+[lints.cargo]
+unused_dependencies = "allow"

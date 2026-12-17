@@ -1,34 +1,32 @@
 //! Ambylight firmware entry point (ESP32-C6 SuperMini).
 //!
-//! Skeleton: initialises the esp-idf runtime and the logger, then idles.
-//! The real control loop (USB protocol v2, strips, display, buttons, NVS)
-//! lands module by module in the following commits.
+//! Initialises the esp-idf runtime, the logger and the application, then runs
+//! the control loop forever. Fatal init errors are logged and the firmware
+//! halts in a delay loop — it must never panic on the board.
 
-// Staged module: wired into the control loop by the app commit below.
-#[allow(dead_code)]
+mod app;
+mod buttons;
+mod display;
+mod link;
+mod store;
 mod strip;
 
-// Staged module: wired into the control loop by the app commit below.
-#[allow(dead_code)]
-mod display;
-
-// Staged module: wired into the control loop by the app commit below.
-#[allow(dead_code)]
-mod store;
-
-// Staged module: wired into the control loop by the app commit below.
-#[allow(dead_code)]
-mod buttons;
-
-// Staged module: wired into the control loop by the app commit below.
-#[allow(dead_code)]
-mod link;
+use esp_idf_svc::hal::delay::FreeRtos;
 
 fn main() {
     esp_idf_svc::sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
-    log::info!("ambylight firmware skeleton ready");
-    loop {
-        esp_idf_svc::hal::delay::FreeRtos::delay_ms(1000);
+
+    match app::App::new() {
+        Ok(mut app) => {
+            log::info!("ambylight firmware v0.2.0 ready");
+            app.run();
+        }
+        Err(err) => {
+            log::error!("firmware init failed: {err:?}; halting");
+            loop {
+                FreeRtos::delay_ms(1000);
+            }
+        }
     }
 }
