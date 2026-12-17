@@ -1,0 +1,34 @@
+[package]
+name = "ambylight-daemon"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Ambylight daemon runtime: socket API server and state"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+ambylight-core = { path = "../core" }
+ambylight-protocol = { path = "../protocol" }
+serde_json = "1.0"
+thiserror = "2.0"
+# Screen capture backend (Linux X11/Wayland, macOS, Windows). Pulled in per
+# AGENTS.md deps table; the `image` crate it depends on is only used internally
+# by xcap, the daemon samples pixels itself.
+xcap = "0.10"
+# Direct Wayland capture via zwlr_screencopy_manager_v1 (fast path for
+# Hyprland/wlroots; xcap's portal path is ~30x slower). wayland-client and
+# wayland-protocols-wlr are already in the dependency graph through xcap's
+# vendored libwayshot; memmap2 maps the wl_shm pages, libc provides memfd_create.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+memmap2 = "0.9"
+libc = "0.2"
+# USB serial link to the ESP32-C6 bridge. Auto-detection of the board's
+# serial port, blocking read/write with a configurable read timeout.
+serialport = "4.10"
+# Bounded cross-thread channels for the serial/capture threads: `try_send`
+# drops frames instead of blocking (AGENTS.md: no queue accumulation).
+crossbeam-channel = "0.5"
+
+[lints.rust]
+unsafe_code = "deny"

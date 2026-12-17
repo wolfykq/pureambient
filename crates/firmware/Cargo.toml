@@ -1,0 +1,36 @@
+[package]
+name = "ambylight-firmware"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+description = "ESP32-C6 firmware for Ambylight: USB protocol v2, WS2812 strips, ST7789 display, buttons"
+license = "MIT OR Apache-2.0"
+
+# Own workspace: this crate is excluded from the root workspace (see the root
+# Cargo.toml `exclude`) because it needs the nightly esp toolchain pinned in
+# `rust-toolchain.toml` and is built separately (TASK section 11).
+[workspace]
+
+[dependencies]
+ambylight-protocol = { path = "../protocol" }
+ambylight-strip-logic = { path = "../strip-logic" }
+# Required to implement the esp-idf-hal `rmt::encoder::Encoder` trait (the
+# composite WS2812 encoder chains BytesEncoder + CopyEncoder); the hal pins
+# enumset 1.1.8 and does not re-export it.
+enumset = "1.1"
+esp-idf-svc = { version = "0.54", features = ["critical-section", "embassy-time-driver", "embassy-sync"] }
+# Required for the esp-idf-svc `embassy-time-driver` feature to link: the
+# queue implementation (`__embassy_time_queue_item_from_waker`) lives here.
+# `generic-queue-8` switches embassy-time-queue-utils to a self-contained
+# queue (no embassy-executor linker symbols needed).
+embassy-time = { version = "0.5", features = ["generic-queue-8"] }
+log = "0.4"
+
+[build-dependencies]
+embuild = "0.33.7"
+
+# `embassy-time` is never named in source code but is required at link time
+# (see the dependency comment above), so cargo's unused-dependency lint would
+# flag it forever.
+[lints.cargo]
+unused_dependencies = "allow"

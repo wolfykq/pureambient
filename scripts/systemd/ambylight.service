@@ -1,0 +1,25 @@
+# Ambylight daemon — systemd user unit.
+#
+# The daemon needs the user's graphical session: screen capture goes through
+# xdg-desktop-portal (Wayland) / D-Bus, both of which live in the user session
+# scope. A *user* unit started with the session target is the only arrangement
+# that works unattended on Hyprland and friends.
+#
+# Install (see scripts/install-linux.sh):
+#   mkdir -p ~/.config/systemd/user
+#   cp ambylight.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now ambylight.service
+
+[Unit]
+Description=Ambylight ambient lighting daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/ambylight-daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

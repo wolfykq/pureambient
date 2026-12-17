@@ -23,3 +23,31 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+
+  firmware:
+    name: Firmware (ESP32-C6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly-2026-10-19
+          components: rust-src
+      - name: Cache ESP-IDF and tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.espressif
+          key: espressif-${{ runner.os }}-v5.5.5
+      # Pin the same ldproxy version the firmware build is verified with
+      # locally (cargo install ldproxy). The prebuilt embuild release is
+      # stuck at v0.3.2 and may not match what embuild 0.33 expects.
+      - name: Install ldproxy
+        run: cargo install ldproxy --version 0.3.5 --locked
+      - name: Locate libclang for bindgen
+        run: |
+          dir=$(dirname "$(ls /usr/lib/llvm-*/lib/libclang.so.* 2>/dev/null | head -1)")
+          echo "LIBCLANG_PATH=${dir:-/usr/lib}" >> "$GITHUB_ENV"
+      - name: Build firmware
+        working-directory: crates/firmware
+        run: cargo build --release --target riscv32imac-esp-espidf

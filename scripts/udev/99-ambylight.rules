@@ -1,0 +1,13 @@
+# Ambylight: ESP32-C6 USB Serial/JTAG bridge.
+#
+# The board enumerates as Espressif's USB Serial/JTAG (VID 0x303A, PID 1001).
+# Two things here:
+#   - MODE 0666 gives every user read/write access without dialout membership
+#     (the socket is 0600 anyway, so exposing the port is low risk);
+#   - a stable symlink `/dev/ambylight-esp` so `daemon.port` can point at a
+#     name that survives re-plugging into a different USB port.
+#
+# Install: sudo cp this-file /etc/udev/rules.d/99-ambylight.rules
+#          && sudo udevadm control --reload-rules && sudo udevadm trigger
+
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0666", SYMLINK+="ambylight-esp"
