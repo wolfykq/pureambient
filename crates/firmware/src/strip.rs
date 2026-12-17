@@ -18,7 +18,7 @@
 
 use enumset::EnumSet;
 use esp_idf_svc::hal::gpio::{AnyOutputPin, OutputPin, PinId};
-use esp_idf_svc::hal::rmt::config::{TransmitConfig, TxChannelConfig};
+use esp_idf_svc::hal::rmt::config::{MemoryAccess, TransmitConfig, TxChannelConfig};
 use esp_idf_svc::hal::rmt::encoder::{
     BytesEncoder, BytesEncoderConfig, CopyEncoder, Encoder, EncoderState, RmtChannelHandle,
 };
@@ -150,6 +150,13 @@ impl Strip {
                 // XTAL (40 MHz) divides exactly to the 10 MHz resolution.
                 clock_source: ClockSource::XTAL,
                 resolution: RESOLUTION,
+                // ESP32-C6 RMT channels own 48 words of memory each; asking
+                // for more (the hal default is 64) makes a channel occupy its
+                // neighbour's block, leaving no free TX channel for a second
+                // strip. Keep the block at the hardware maximum.
+                memory_access: MemoryAccess::Indirect {
+                    memory_block_symbols: 48,
+                },
                 ..Default::default()
             },
         )?;
