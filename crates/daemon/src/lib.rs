@@ -15,6 +15,7 @@ pub mod capture;
 pub mod capture_wayland;
 pub mod link;
 pub mod serial;
+pub mod stream;
 
 use ambylight_core::api::{Request, Response, API_VERSION};
 use ambylight_core::capture::{CaptureError, ScreenSource};
