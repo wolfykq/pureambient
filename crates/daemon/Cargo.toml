@@ -23,6 +23,12 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 memmap2 = "0.9"
 libc = "0.2"
+# USB serial link to the ESP32-C6 bridge. Auto-detection of the board's
+# serial port, blocking read/write with a configurable read timeout.
+serialport = "4.10"
+# Bounded cross-thread channels for the serial/capture threads: `try_send`
+# drops frames instead of blocking (AGENTS.md: no queue accumulation).
+crossbeam-channel = "0.5"
 
 [lints.rust]
 unsafe_code = "deny"
