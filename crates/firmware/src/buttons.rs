@@ -81,6 +81,18 @@ impl Buttons {
             self.count += 1;
         }
 
+        for (i, spec) in self.specs.iter().enumerate().take(self.count) {
+            if let Some(spec) = spec {
+                log::info!(
+                    "buttons: slot {} gpio {} action 0x{:02x} strip {}",
+                    i,
+                    spec.gpio,
+                    spec.action_id,
+                    spec.strip_id
+                );
+            }
+        }
+
         Ok(())
     }
 
