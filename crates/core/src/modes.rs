@@ -71,6 +71,23 @@ pub fn action_mode_id(action: &str) -> Option<u8> {
     target.parse::<u8>().ok().and_then(mode_by_id).map(|m| m.id)
 }
 
+/// Map a config action string to its wire action id (protocol `action`
+/// module); `None` for unknown actions.
+pub fn action_wire_id(action: &str) -> Option<u8> {
+    if action.starts_with("mode:") {
+        return Some(ambylight_protocol::action::MODE);
+    }
+    match action {
+        "next_mode" => Some(ambylight_protocol::action::NEXT_MODE),
+        "prev_mode" => Some(ambylight_protocol::action::PREV_MODE),
+        "brightness_up" => Some(ambylight_protocol::action::BRIGHTNESS_UP),
+        "brightness_down" => Some(ambylight_protocol::action::BRIGHTNESS_DOWN),
+        "toggle" => Some(ambylight_protocol::action::TOGGLE),
+        "off" => Some(ambylight_protocol::action::OFF),
+        _ => None,
+    }
+}
+
 /// Validate that a config declares a known mode; returns the mode id.
 pub fn mode_id_or_err(strip_index: usize, name: &str) -> Result<u8, ConfigError> {
     mode_by_name(name).map(|m| m.id).ok_or_else(|| {

@@ -14,6 +14,7 @@ pub mod config;
 pub mod modes;
 pub mod paths;
 pub mod state;
+pub mod sync;
 
 pub use api::{Request, Response, API_VERSION};
 pub use capture::{CaptureError, FrameView, MonitorInfo, ScreenSource};
