@@ -192,6 +192,10 @@ pub struct DaemonConfig {
     pub fps: u8,
     #[serde(default = "default_log_level")]
     pub log_level: String,
+    /// Serial port of the ESP32 bridge (e.g. `/dev/ttyACM0`). `None` enables
+    /// auto-detection of the board's USB serial port.
+    #[serde(default)]
+    pub port: Option<String>,
 }
 
 impl Default for DaemonConfig {
@@ -199,6 +203,7 @@ impl Default for DaemonConfig {
         Self {
             fps: default_fps(),
             log_level: default_log_level(),
+            port: None,
         }
     }
 }
@@ -394,6 +399,11 @@ pub fn validate(config: &mut Config) -> Result<(), ConfigError> {
         return Err(ConfigError::new(
             "daemon.log_level must be trace|debug|info|warn|error",
         ));
+    }
+    if let Some(port) = &config.daemon.port {
+        if port.trim().is_empty() {
+            return Err(ConfigError::new("daemon.port must not be empty"));
+        }
     }
 
     // Strips: unique ids, gpio, chain permutation, ranges.
@@ -899,5 +909,24 @@ top = 10
             });
         }
         assert!(validate(&mut config).is_err());
+    }
+
+    #[test]
+    fn daemon_port_optional_and_validated() {
+        // Absent port: auto-detection.
+        let mut config = Config::default();
+        assert_eq!(config.daemon.port, None);
+        validate(&mut config).unwrap();
+        // Empty port is rejected.
+        let mut config = Config::default();
+        config.daemon.port = Some(String::new());
+        assert!(validate(&mut config).is_err());
+        // A real port survives a round trip through TOML.
+        let mut config = Config::default();
+        config.daemon.port = Some("/dev/ttyACM0".to_string());
+        validate(&mut config).unwrap();
+        let toml = toml::to_string(&config).unwrap();
+        let back: Config = toml::from_str(&toml).unwrap();
+        assert_eq!(back.daemon.port.as_deref(), Some("/dev/ttyACM0"));
     }
 }
