@@ -1,0 +1,9 @@
+# SuperMini board has no UART bridge: route the console (and thus esp_log)
+# to the built-in USB Serial/JTAG peripheral, which appears as /dev/ttyACM0.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Rust needs a bit more main task stack than the C default (3K)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# SuperMini board has 4MB of flash (verified with espflash board-info).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

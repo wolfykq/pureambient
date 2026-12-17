@@ -1,0 +1,12 @@
+# espflash project configuration (see espflash/src/cli/config.rs).
+#
+# By default `espflash flash` on an esp-idf-format ELF flashes its own
+# bundled bootloader (esp32c6) and a built-in default partition table,
+# silently replacing the artifacts this project builds. These paths pin the
+# bootloader and partition table from the release build (relative to this
+# directory, which is the working directory of the cargo runner in
+# .cargo/config.toml). The file is deserialized straight into espflash's
+# ProjectConfig, so sections are top-level.
+[idf_format_args]
+bootloader = "target/riscv32imac-esp-espidf/release/bootloader.bin"
+partition_table = "target/riscv32imac-esp-espidf/release/partition-table.bin"

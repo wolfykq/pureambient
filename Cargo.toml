@@ -1,5 +1,8 @@
 [workspace]
 resolver = "2"
+# The firmware crate is built with its own nightly esp toolchain (see
+# crates/firmware/rust-toolchain.toml) and is compiled separately.
+exclude = ["crates/firmware"]
 members = [
     "crates/cli",
     "crates/core",
