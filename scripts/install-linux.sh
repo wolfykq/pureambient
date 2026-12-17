@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Install Ambylight on Linux: daemon binary, systemd user unit, udev rules.
+# Install Ambylight on Linux: daemon + CLI binaries, systemd user unit, udev
+# rules.
 #
 # Usage:
 #   scripts/install-linux.sh [--skip-build] [--no-udev]
 #
 # What it does:
-#   1. builds the release daemon (unless --skip-build) and installs it to
-#      ~/.local/bin/ambylight-daemon;
+#   1. builds the release daemon and CLI (unless --skip-build) and installs
+#      them to ~/.local/bin/ambylight-daemon and ~/.local/bin/ambylight;
 #   2. installs the user unit and enables it for the graphical session;
 #   3. installs the udev rule for the ESP32-C6 bridge (requires sudo; skipped
 #      with --no-udev — without it the port usually still works when the user
@@ -31,21 +32,24 @@ done
 
 bin_dir="$HOME/.local/bin"
 unit_dir="$HOME/.config/systemd/user"
-bin_path="$bin_dir/ambylight-daemon"
 
 if [[ $skip_build -eq 0 ]]; then
     echo "==> building release binaries"
-    cargo build --release -p ambylight-daemon --manifest-path "$repo_root/Cargo.toml"
+    cargo build --release -p ambylight-daemon -p ambylight-cli \
+        --manifest-path "$repo_root/Cargo.toml"
 fi
 
-if [[ ! -x "$repo_root/target/release/ambylight-daemon" ]]; then
-    echo "error: target/release/ambylight-daemon not found; build first or drop --skip-build" >&2
-    exit 1
-fi
+for bin in ambylight-daemon ambylight; do
+    if [[ ! -x "$repo_root/target/release/$bin" ]]; then
+        echo "error: target/release/$bin not found; build first or drop --skip-build" >&2
+        exit 1
+    fi
+done
 
-echo "==> installing $bin_path"
+echo "==> installing $bin_dir/ambylight-daemon and $bin_dir/ambylight"
 mkdir -p "$bin_dir"
-install -m 0755 "$repo_root/target/release/ambylight-daemon" "$bin_path"
+install -m 0755 "$repo_root/target/release/ambylight-daemon" "$bin_dir/ambylight-daemon"
+install -m 0755 "$repo_root/target/release/ambylight" "$bin_dir/ambylight"
 
 echo "==> installing systemd user unit"
 mkdir -p "$unit_dir"
