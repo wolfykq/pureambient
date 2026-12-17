@@ -69,9 +69,13 @@ impl Link {
     /// Returns the next complete frame, or `None` when no frame is ready.
     /// Malformed frames are logged and skipped (the decoder resynchronises on
     /// the next magic sequence); random bytes must never panic the firmware.
+    ///
+    /// The decoder is checked even when the USB ring is empty: several frames
+    /// can arrive in one USB transfer, and the previous call may have left
+    /// complete frames buffered inside the decoder.
     pub fn poll(&mut self) -> Option<(u16, Message)> {
         match self.usb.read(&mut self.read_buf, 0) {
-            Ok(0) | Err(_) => None,
+            Ok(0) | Err(_) => self.next_frame(),
             Ok(n) => {
                 self.decoder.push(&self.read_buf[..n]);
                 self.next_frame()
