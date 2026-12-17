@@ -294,6 +294,15 @@ fn status(json: bool) -> ExitCode {
                 println!("FPS: {}", data["fps"]);
                 println!("Лент: {}", data["strips"]);
                 println!("Дисплей: {}", data["display"].as_str().unwrap_or("?"));
+                let esp_connected = data["esp"]["connected"] == serde_json::json!(true);
+                if esp_connected {
+                    println!(
+                        "ESP: connected ({})",
+                        data["esp"]["port"].as_str().unwrap_or("?")
+                    );
+                } else {
+                    println!("ESP: отключён");
+                }
                 ExitCode::SUCCESS
             }
             Err(code) => code,
