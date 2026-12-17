@@ -2,14 +2,20 @@
 //! (Windows). The daemon is the single source of truth for configuration and
 //! active modes (see `docs/config.md`, `AGENTS.md` §4).
 //!
-//! Stage B provided the API server and config state; stage D added screen
-//! capture; stage E routes mode/brightness changes (API requests and
-//! `ButtonEvent`s) through [`ambylight_core::state::ModeEngine`]. The serial
-//! link to the firmware lands in stage F.
+//! The API server and config state came with stage B; screen capture with
+//! stage D; mode/brightness routing through [`ambylight_core::state::ModeEngine`]
+//! with stage E. Stage G wires the runtime together: a serial thread
+//! ([`serial`]) owns the ESP32-C6 link (handshake, full state sync,
+//! reconnect with backoff, `ButtonEvent` dispatch), a capture thread
+//! ([`stream`]) samples ambilight strips at the configured fps, and
+//! SIGHUP/the `reload` API request hot-reload the config on all threads.
 
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::Sender;
 
 pub mod capture;
 pub mod capture_wayland;
@@ -46,9 +52,15 @@ pub struct Daemon {
     config: config::Config,
     config_path: PathBuf,
     started_at: Instant,
-    source: Box<dyn ScreenSource + Send>,
+    source: Arc<Mutex<Box<dyn ScreenSource + Send>>>,
     engine: ModeEngine,
     link: Box<dyn link::Link>,
+    /// Bridge connection state, updated by the serial thread.
+    esp_status: Arc<Mutex<serial::EspStatus>>,
+    /// Capture-thread command channel, set once [`Daemon::run`] spawns it.
+    stream_tx: Option<Sender<stream::StreamCommand>>,
+    /// Serial-thread command channel, set once [`Daemon::run`] spawns it.
+    serial_commands: Option<Sender<serial::Command>>,
 }
 
 impl Daemon {
@@ -62,9 +74,12 @@ impl Daemon {
             config,
             config_path,
             started_at: Instant::now(),
-            source,
+            source: Arc::new(Mutex::new(source)),
             engine: ModeEngine::new(),
             link: Box::new(link::NullLink),
+            esp_status: Arc::new(Mutex::new(serial::EspStatus::default())),
+            stream_tx: None,
+            serial_commands: None,
         }
     }
 
@@ -114,6 +129,9 @@ impl Daemon {
     }
 
     /// Bind the API socket and serve connections until the process exits.
+    ///
+    /// Spawns the serial link and the capture stream threads; the calling
+    /// thread serves the API, applies `ButtonEvent`s, and handles SIGHUP.
     pub fn run(mut self) -> Result<(), DaemonError> {
         let socket = paths::socket_path();
         if let Some(parent) = socket.parent() {
@@ -132,17 +150,61 @@ impl Daemon {
                 env!("CARGO_PKG_VERSION"),
                 socket.display()
             );
-            for stream in listener.incoming() {
-                match stream {
-                    Ok(stream) => {
+
+            // Runtime threads: ESP serial link and capture stream.
+            let handle = serial::spawn(self.config.clone(), self.config.daemon.port.clone())?;
+            self.stream_tx = Some(stream::spawn(
+                Arc::clone(&self.source),
+                handle.tx.clone(),
+                self.config.clone(),
+            )?);
+            self.serial_commands = Some(handle.commands);
+            self.esp_status = handle.status;
+            self.link = Box::new(handle.link);
+            serial::install_sighup();
+
+            listener.set_nonblocking(true)?;
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
                         if let Err(err) = self.serve_connection(stream) {
                             eprintln!("connection error: {err}");
                         }
                     }
+                    Err(err)
+                        if err.kind() == std::io::ErrorKind::WouldBlock
+                            || err.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(err) => eprintln!("accept error: {err}"),
                 }
+
+                // SIGHUP: reload the config file and resync every thread.
+                if serial::sighup_received() {
+                    match self.reload_from_disk() {
+                        Ok(()) => eprintln!("ambylight daemon: config reloaded"),
+                        Err(err) => eprintln!("ambylight daemon: reload failed: {err}"),
+                    }
+                }
+
+                // Bridge events: button presses go through the same state
+                // machine as CLI commands; connection changes are logged.
+                while let Ok(event) = handle.events.try_recv() {
+                    match event {
+                        serial::SerialEvent::Button(event) => {
+                            if let Err(err) = self.apply_button(&event) {
+                                eprintln!("ambylight daemon: button event failed: {err}");
+                            }
+                        }
+                        serial::SerialEvent::Connected { port } => {
+                            eprintln!("ambylight daemon: ESP connected ({port})")
+                        }
+                        serial::SerialEvent::Disconnected => {
+                            eprintln!("ambylight daemon: ESP disconnected")
+                        }
+                    }
+                }
+
+                std::thread::sleep(Duration::from_millis(20));
             }
-            Ok(())
         }
         #[cfg(not(unix))]
         {
@@ -156,34 +218,47 @@ impl Daemon {
     /// Handle one API request.
     fn handle(&mut self, request: Request) -> Response {
         match request {
-            Request::Status => Response::ok(serde_json::json!({
-                "api_version": API_VERSION,
-                "version": env!("CARGO_PKG_VERSION"),
-                "uptime_secs": self.started_at.elapsed().as_secs(),
-                "config_path": self.config_path.display().to_string(),
-                "fps": self.config.daemon.fps,
-                "strips": self.config.strips.len(),
-                "display": self.config.display.model,
-                "buttons": self.config.buttons.len(),
-            })),
-            Request::Monitors => match self.source.list_monitors() {
-                Ok(monitors) => Response::ok(serde_json::Value::Array(
-                    monitors
-                        .iter()
-                        .map(|monitor| {
-                            serde_json::json!({
-                                "name": monitor.name,
-                                "width": monitor.width,
-                                "height": monitor.height,
-                                "x": monitor.x,
-                                "y": monitor.y,
-                                "primary": monitor.primary,
+            Request::Status => {
+                let esp = self.esp_status.lock().unwrap_or_else(|e| e.into_inner());
+                Response::ok(serde_json::json!({
+                    "api_version": API_VERSION,
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "uptime_secs": self.started_at.elapsed().as_secs(),
+                    "config_path": self.config_path.display().to_string(),
+                    "fps": self.config.daemon.fps,
+                    "strips": self.config.strips.len(),
+                    "display": self.config.display.model,
+                    "buttons": self.config.buttons.len(),
+                    "esp": {
+                        "connected": esp.connected,
+                        "port": esp.port,
+                    },
+                }))
+            }
+            Request::Monitors => {
+                let monitors = match self.source.lock() {
+                    Ok(mut guard) => guard.list_monitors(),
+                    Err(_) => Err(CaptureError::Failed("capture source poisoned".to_string())),
+                };
+                match monitors {
+                    Ok(monitors) => Response::ok(serde_json::Value::Array(
+                        monitors
+                            .iter()
+                            .map(|monitor| {
+                                serde_json::json!({
+                                    "name": monitor.name,
+                                    "width": monitor.width,
+                                    "height": monitor.height,
+                                    "x": monitor.x,
+                                    "y": monitor.y,
+                                    "primary": monitor.primary,
+                                })
                             })
-                        })
-                        .collect(),
-                )),
-                Err(err) => Response::error(err.to_string()),
-            },
+                            .collect(),
+                    )),
+                    Err(err) => Response::error(err.to_string()),
+                }
+            }
             Request::Strips => match serde_json::to_value(&self.config.strips) {
                 Ok(value) => Response::ok(value),
                 Err(err) => Response::error(format!("serialization failed: {err}")),
@@ -209,16 +284,38 @@ impl Daemon {
                 params,
             } => self.set_mode(strip, &mode, &params),
             Request::SetBrightness { strip, brightness } => self.set_brightness(strip, brightness),
-            Request::Reload => match config::load(&self.config_path) {
-                Ok(config) => {
-                    self.config = config;
-                    Response::ok(serde_json::json!({"reloaded": true}))
-                }
+            Request::Reload => match self.reload_from_disk() {
+                Ok(()) => Response::ok(serde_json::json!({"reloaded": true})),
                 Err(err) => Response::error(err.to_string()),
             },
             Request::Subscribe => {
                 Response::error("event subscriptions not implemented yet (stage E)")
             }
+        }
+    }
+
+    /// Reload the config file from disk, validate it, and propagate the new
+    /// state to the capture and serial threads (SIGHUP and `reload` API).
+    fn reload_from_disk(&mut self) -> Result<(), DaemonError> {
+        let mut config = config::load(&self.config_path)?;
+        config.validate()?;
+        self.config = config.clone();
+        self.notify_capture(&config);
+        self.resync_esp(&config);
+        Ok(())
+    }
+
+    /// Push a config snapshot to the capture thread (mode/geometry targets).
+    fn notify_capture(&mut self, config: &config::Config) {
+        if let Some(tx) = &self.stream_tx {
+            let _ = tx.send(stream::StreamCommand::Config(config.clone()));
+        }
+    }
+
+    /// Ask the serial thread to re-push the full state (config reload).
+    fn resync_esp(&mut self, config: &config::Config) {
+        if let Some(tx) = &self.serial_commands {
+            let _ = tx.send(serial::Command::Resync(config.clone()));
         }
     }
 
@@ -274,6 +371,10 @@ impl Daemon {
             return Err(err);
         }
         self.send_all(&outgoing);
+        // The capture thread samples by mode/geometry: a mode change to or
+        // from ambilight retargets its pipeline.
+        let config = self.config.clone();
+        self.notify_capture(&config);
         Ok(outgoing.len())
     }
 
